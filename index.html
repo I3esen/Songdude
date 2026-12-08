@@ -50,12 +50,17 @@ code{background:#151127;padding:2px 6px;border-radius:6px;font-size:13px;word-br
 .tok{color:var(--gold)}
 #sPrint{display:none}
 .sheet{width:210mm;height:297mm;display:grid;grid-template-columns:repeat(3,65mm);grid-template-rows:repeat(4,65mm);justify-content:center;align-content:center;background:#fff;page-break-after:always;break-after:page}
-.pc{border:.2mm dashed #bbb;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#111;padding:5mm;overflow:hidden}
-.pc svg{width:48mm;height:48mm}
-.pc .py{font-size:34pt;font-weight:900;line-height:1;margin:2mm 0}
-.pc .pt{font-size:11pt;font-weight:700;line-height:1.2}
-.pc .pa{font-size:10pt;color:#444;margin-bottom:1mm}
-.pc .ph{font-size:7pt;color:#888;margin-top:1mm}
+.sheet,.pc{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.pc{border:.2mm dashed rgba(0,0,0,.25);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;color:#fff;padding:5mm;overflow:hidden;position:relative}
+.pc.empty{border:0;background:none}
+.pc .qrw{background:#fff;padding:2.5mm;border-radius:4mm;box-shadow:0 1mm 2mm rgba(0,0,0,.25)}
+.pc svg{width:38mm;height:38mm;display:block}
+.pc .ph{font-size:9pt;font-weight:900;letter-spacing:1.5mm;margin-top:3mm;text-shadow:0 .3mm .8mm rgba(0,0,0,.35)}
+.pc .note{position:absolute;font-size:16pt;opacity:.35}
+.pc .py{font-size:40pt;font-weight:900;line-height:1;margin:2.5mm 0;text-shadow:0 .5mm 1.5mm rgba(0,0,0,.35)}
+.pc .pt{font-size:11pt;font-weight:800;line-height:1.2;text-shadow:0 .3mm .8mm rgba(0,0,0,.3)}
+.pc .pa{font-size:10pt;font-weight:600;opacity:.92;margin-bottom:1mm;text-shadow:0 .3mm .8mm rgba(0,0,0,.3)}
+.pc .dec{position:absolute;bottom:2.5mm;font-size:7pt;font-weight:800;letter-spacing:.8mm;opacity:.7}
 @media print{
   @page{size:A4;margin:0}
   body{background:#fff;padding:0}
@@ -278,19 +283,23 @@ async function printCards(){
     const pages=[];
     for(let i=0;i<tracks.length;i+=12){
       const chunk=tracks.slice(i,i+12);
-      const front=chunk.map(t=>{
+      const FRONT=[['#ff3d7f','#7b3dff'],['#ff8a00','#ff2d6f'],['#00c9a7','#2b6cff'],['#7b3dff','#00b4ff'],['#ff2d95','#ffb800'],['#14c96b','#008cff']];
+      const DEC=y=>y<1950?['#8d6e63','#4e342e','vor 1950']:y<1960?['#00b3b3','#00626b','50er']:y<1970?['#ff7a00','#c43d00','60er']:y<1980?['#e6a400','#a65b00','70er']:y<1990?['#ff2d95','#9c0f6d','80er']:y<2000?['#8a3dff','#3f1aa0','90er']:y<2010?['#1e88ff','#0a45a3','2000er']:y<2020?['#1fbf5a','#0a6b33','2010er']:['#ff3b3b','#9e0f26','2020er'];
+      const front=chunk.map((t,k)=>{
         const q=qrcode(0,'M'); q.addData(REDIRECT+'?play='+t.uri.split(':').pop()); q.make();
         const n=q.getModuleCount(); let d='';
         for(let r=0;r<n;r++) for(let c=0;c<n;c++) if(q.isDark(r,c)) d+=`M${c} ${r}h1v1h-1z`;
-        return `<div class="pc"><svg viewBox="-1 -1 ${n+2} ${n+2}" shape-rendering="crispEdges"><path d="${d}" fill="#000"/></svg><div class="ph">SONGDUDE</div></div>`;
+        const g=FRONT[(i+k)%FRONT.length];
+        return `<div class="pc" style="background:linear-gradient(135deg,${g[0]},${g[1]})"><span class="note" style="top:3mm;left:4mm">♪</span><span class="note" style="bottom:3mm;right:4mm">♫</span><div class="qrw"><svg viewBox="0 0 ${n} ${n}" shape-rendering="crispEdges"><path d="${d}" fill="#000"/></svg></div><div class="ph">SONGDUDE</div></div>`;
       });
       // Rückseite: jede Zeile spiegeln (Duplex, lange Kante)
       const back=[];
       for(let r=0;r<4;r++) for(let c=2;c>=0;c--){
         const t=chunk[r*3+c];
-        back.push(t?`<div class="pc"><div class="pa">${esc(t.artist)}</div><div class="py">${t.year}</div><div class="pt">${esc(t.title)}</div></div>`:'<div class="pc" style="border:0"></div>');
+        const dc=t?DEC(t.year):null;
+        back.push(t?`<div class="pc" style="background:linear-gradient(160deg,${dc[0]},${dc[1]})"><div class="pa">${esc(t.artist)}</div><div class="py">${t.year}</div><div class="pt">${esc(t.title)}</div><div class="dec">${dc[2].toUpperCase()}</div></div>`:'<div class="pc empty"></div>');
       }
-      while(front.length<12) front.push('<div class="pc" style="border:0"></div>');
+      while(front.length<12) front.push('<div class="pc empty"></div>');
       pages.push(`<div class="sheet">${front.join('')}</div><div class="sheet">${back.join('')}</div>`);
     }
     $('sPrint').innerHTML=pages.join('');
