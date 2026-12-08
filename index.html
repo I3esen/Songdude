@@ -108,7 +108,8 @@ code{background:#151127;padding:2px 6px;border-radius:6px;font-size:13px;word-br
       <select id="startPos"><option value="0">Anfang</option><option value="30000" selected>ab 0:30</option><option value="rand">zufällig (0:20–1:00)</option></select>
     </div>
     <button class="pri full" id="btnStart">Spiel starten (App-Modus)</button>
-    <button class="sec full" id="btnPrint">🖨 QR-Karten drucken (Karten-Modus)</button>
+    <button class="sec full" id="btnScanSetup">📷 Karte scannen (Karten-Modus)</button>
+    <button class="full" id="btnPrint">🖨 QR-Karten drucken (Karten-Modus)</button>
     <p class="mut" style="margin-top:6px">Karten-Modus: Vorderseite QR-Code, Rückseite Jahr/Titel/Interpret. Beidseitig drucken (lange Kante), ausschneiden, QR mit der Handy-Kamera scannen – der Song startet, ohne dass der Titel erscheint.</p>
     <div class="err" id="setupErr"></div>
     <button class="full" id="btnLogout" style="margin-top:16px;background:transparent;color:var(--mut)">Abmelden</button>
@@ -128,11 +129,12 @@ code{background:#151127;padding:2px 6px;border-radius:6px;font-size:13px;word-br
   <!-- SCAN (QR-Karte geöffnet) -->
   <section id="sScan" class="hidden">
     <div class="mystery"><div class="q">🎵</div><div class="t" id="scanTxt">Song startet…</div><div class="a">Lege die Karte in deine Zeitleiste – dann umdrehen!</div></div>
+    <button class="pri full" id="scanNext" style="margin-bottom:8px">📷 Nächste Karte scannen</button>
     <div class="row"><button class="sec" id="scanPlay">▶ Nochmal</button><button id="scanPause">⏸ Pause</button></div>
     <label class="mut" style="display:block;margin-top:14px">Wiedergabe-Gerät</label>
     <div class="row"><select id="scanDev"></select><button id="scanDevBtn" style="flex:0 0 auto">↻</button></div>
     <div class="err" id="scanErr"></div>
-    <p class="mut" style="margin-top:14px">Nächste Karte: einfach den nächsten QR-Code mit der Kamera scannen.</p>
+    <button class="full" style="margin-top:14px;background:transparent;color:var(--mut)" onclick="pause();initSetup()">← Zurück zum Menü</button>
   </section>
 
   <!-- PRINT PREVIEW -->
@@ -393,6 +395,58 @@ $('btnQuit').onclick=()=>{pause();newRound()};
   const pend=LS.get('pendingPlay'); if(pend){LS.del('pendingPlay');return scanMode(pend)}
   if(G&&G.players){show('sGame');render()} else initSetup();
 })();
+</script>
+<div id="camBox" class="hidden" style="position:fixed;inset:0;background:#000;z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center">
+  <video id="camVid" playsinline muted style="width:100%;max-height:75vh;object-fit:cover"></video>
+  <div style="position:absolute;width:62vmin;height:62vmin;border:4px solid var(--acc);border-radius:20px;box-shadow:0 0 0 9999px rgba(0,0,0,.45);pointer-events:none"></div>
+  <p id="camMsg" style="color:#fff;margin:14px;text-align:center;position:relative">QR-Code in den Rahmen halten</p>
+  <button id="camClose" style="position:relative">✕ Abbrechen</button>
+</div>
+<script>
+/* ---------- QR-Scanner (Kamera) ---------- */
+let camStream=null, camTimer=null, detector=null, jsqrLoaded=null;
+function loadJsQR(){
+  if(window.jsQR) return Promise.resolve();
+  return jsqrLoaded||(jsqrLoaded=new Promise((ok,err)=>{const sc=document.createElement('script');sc.src='https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js';sc.onload=ok;sc.onerror=()=>err(new Error('Scanner-Bibliothek nicht geladen'));document.head.appendChild(sc)}));
+}
+function stopCam(){
+  clearInterval(camTimer); camTimer=null;
+  if(camStream){camStream.getTracks().forEach(t=>t.stop());camStream=null}
+  $('camBox').classList.add('hidden');
+}
+function trackIdFrom(raw){
+  const m=String(raw||'').match(/(?:play=|track[/:]|SONGDUDE:|HITSTAR:)([A-Za-z0-9]{22})/);
+  return m?m[1]:null;
+}
+async function startScan(){
+  const box=$('camBox'), vid=$('camVid'); box.classList.remove('hidden'); $('camMsg').textContent='Kamera wird gestartet…';
+  try{
+    if('BarcodeDetector' in window){try{detector=new BarcodeDetector({formats:['qr_code']})}catch(e){detector=null}}
+    if(!detector) await loadJsQR();
+    camStream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'},audio:false});
+    vid.srcObject=camStream; await vid.play();
+    $('camMsg').textContent='QR-Code in den Rahmen halten';
+    const cv=document.createElement('canvas'), cx=cv.getContext('2d',{willReadFrequently:true});
+    camTimer=setInterval(async()=>{
+      if(!vid.videoWidth) return;
+      let raw=null;
+      try{
+        if(detector){const r=await detector.detect(vid); if(r.length) raw=r[0].rawValue}
+        else{cv.width=vid.videoWidth;cv.height=vid.videoHeight;cx.drawImage(vid,0,0);const d=cx.getImageData(0,0,cv.width,cv.height);const r=jsQR(d.data,d.width,d.height,{inversionAttempts:'dontInvert'});if(r) raw=r.data}
+      }catch(e){}
+      if(!raw) return;
+      const id=trackIdFrom(raw);
+      if(!id){$('camMsg').textContent='Das ist keine Songdude-Karte – nächste probieren';return}
+      if(navigator.vibrate) navigator.vibrate(80);
+      stopCam(); scanMode(id);
+    },250);
+  }catch(e){
+    $('camMsg').textContent=(e.name==='NotAllowedError'?'Kamera-Zugriff verweigert – in Chrome bei 🔒 neben der Adresse erlauben.':'Kamera-Fehler: '+e.message);
+  }
+}
+$('camClose').onclick=stopCam;
+$('btnScanSetup').onclick=startScan;
+$('scanNext').onclick=()=>{pause();startScan()};
 </script>
 </body>
 </html>
