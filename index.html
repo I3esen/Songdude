@@ -73,7 +73,7 @@ code{background:#151127;padding:2px 6px;border-radius:6px;font-size:13px;word-br
 <body>
 <div class="wrap">
   <h1>SONG<span>DUDE</span> 🎵</h1>
-  <p>Hör den Song, sortier ihn in deine Zeitleiste – wer zuerst genug Karten hat, gewinnt.</p>
+  <p>Hör den Song und sortier ihn richtig in die Zeitleiste ein – wer zuerst genug richtig hat, gewinnt.</p>
 
   <!-- LOGIN -->
   <section id="sLogin" class="hidden">
@@ -104,6 +104,8 @@ code{background:#151127;padding:2px 6px;border-radius:6px;font-size:13px;word-br
     </div>
     <div class="box">
       <h2 style="margin-top:0">4. Einstellungen</h2>
+      <label class="mut">Zeitleiste</label>
+      <select id="tlMode"><option value="shared" selected>Gemeinsame Zeitleiste für alle</option><option value="own">Jeder seine eigene Zeitleiste</option></select>
       <label class="mut">Karten zum Sieg</label>
       <select id="target"><option>5</option><option>8</option><option selected>10</option><option>12</option><option>15</option></select>
       <label class="mut">Wiedergabe-Gerät</label>
@@ -249,7 +251,8 @@ async function startGame(){
     if(tracks.length<players.length*2+target) throw new Error(`Nur ${tracks.length} brauchbare Songs – zu wenig für ${players.length} Spieler.`);
     shuffle(tracks);
     LS.set('device',$('device').value);
-    G={players:players.map(n=>({name:n,cards:[tracks.pop()],tokens:2})),cur:0,deck:tracks,song:null,phase:'listen',target,startPos:$('startPos').value,last:null};
+    const shared=$('tlMode').value==='shared'; LS.set('tlMode',$('tlMode').value);
+    G={shared,players:players.map(n=>({name:n,cards:shared?[]:[tracks.pop()],score:0,tokens:2})),timeline:shared?[{...tracks.pop(),by:-1}]:[],cur:0,deck:tracks,song:null,phase:'listen',target,startPos:$('startPos').value,last:null};
     nextSong(); save(); show('sGame'); render(); play();
   }catch(e){$('setupErr').textContent=e.status===403?'Spotify verweigert den Zugriff – nur eigene/kollaborative Playlists funktionieren.':e.message}
   $('btnStart').disabled=false; $('btnStart').textContent='Spiel starten';
@@ -325,36 +328,38 @@ async function scanMode(id){
   await fillDev(); go();
 }
 async function pause(){try{await api('/me/player/pause',{method:'PUT'})}catch(e){}}
+const tlOf=p=>G.shared?G.timeline:p.cards;
+const scoreOf=p=>G.shared?(p.score||0):p.cards.length;
 function place(i){
   if(G.phase!=='listen') return;
-  const p=G.players[G.cur], c=p.cards, y=G.song.year;
+  const p=G.players[G.cur], c=tlOf(p), y=G.song.year;
   const lo=i>0?c[i-1].year:-Infinity, hi=i<c.length?c[i].year:Infinity;
   const ok=y>=lo&&y<=hi;
-  if(ok) c.splice(i,0,G.song);
+  if(ok){c.splice(i,0,{...G.song,by:G.cur}); if(G.shared) p.score=(p.score||0)+1}
   G.last={ok,idx:ok?i:-1}; G.phase='reveal'; save(); render();
 }
 function bonus(){const p=G.players[G.cur];if(p.tokens<5)p.tokens++;G.last.bonus=true;save();render()}
 function skip(){const p=G.players[G.cur];if(p.tokens<1)return;p.tokens--;nextSong();save();render();play()}
 function discard(){ // falsches Jahr (Remaster/Compilation): Karte zurücknehmen, gleicher Spieler nochmal
-  const p=G.players[G.cur]; if(G.last.ok) p.cards.splice(G.last.idx,1);
+  const p=G.players[G.cur]; if(G.last.ok){tlOf(p).splice(G.last.idx,1); if(G.shared) p.score--}
   if(G.last.bonus) p.tokens--; nextSong(); save(); render(); play();
 }
 function next(){
   const p=G.players[G.cur];
-  if(p.cards.length>=G.target){G.phase='won';save();render();pause();return}
+  if(scoreOf(p)>=G.target){G.phase='won';save();render();pause();return}
   if(!G.deck.length){G.phase='won';G.empty=true;save();render();pause();return}
   G.cur=(G.cur+1)%G.players.length; nextSong(); save(); render(); play();
 }
 function render(){
   const p=G.players[G.cur];
-  $('score').innerHTML=G.players.map((q,i)=>`<div class="${i===G.cur?'on':''}">${esc(q.name)}<b>${q.cards.length}/${G.target}</b><span class="tok">${'●'.repeat(q.tokens)||'–'}</span></div>`).join('');
+  $('score').innerHTML=G.players.map((q,i)=>`<div class="${i===G.cur?'on':''}">${esc(q.name)}<b>${scoreOf(q)}/${G.target}</b><span class="tok">${'●'.repeat(q.tokens)||'–'}</span></div>`).join('');
   const m=$('mys'); m.className='mystery'; let ctrl='';
   if(G.phase==='won'){
-    const best=G.players.slice().sort((a,b)=>b.cards.length-a.cards.length)[0];
+    const best=G.players.slice().sort((a,b)=>scoreOf(b)-scoreOf(a))[0];
     const w=G.empty?best:p;
-    m.innerHTML=`<div class="q">🏆</div><div class="t">${esc(w.name)} gewinnt!</div><div class="a">${w.cards.length} Karten${G.empty?' (Stapel leer)':''}</div>`;
+    m.innerHTML=`<div class="q">🏆</div><div class="t">${esc(w.name)} gewinnt!</div><div class="a">${scoreOf(w)} ${G.shared?'Punkte':'Karten'}${G.empty?' (Stapel leer)':''}</div>`;
     ctrl=`<button class="pri full" onclick="newRound()">Neues Spiel</button>`;
-    $('tlTitle').textContent='Zeitleiste von '+w.name; renderTL(w,false); $('ctrl').innerHTML=ctrl; return;
+    $('tlTitle').textContent=G.shared?'Gemeinsame Zeitleiste':'Zeitleiste von '+w.name; renderTL(w,false); $('ctrl').innerHTML=ctrl; return;
   }
   if(G.phase==='listen'){
     m.innerHTML=`<div class="q">?</div><div class="t">${esc(p.name)} ist dran</div><div class="a">Hör zu und tipp auf die richtige Lücke ↓</div>`;
@@ -368,14 +373,14 @@ function render(){
       <button class="full" style="background:transparent;color:var(--mut);font-size:13px" onclick="discard()">Jahr stimmt nicht (Remaster)? Song verwerfen</button>`;
   }
   $('ctrl').innerHTML=ctrl;
-  $('tlTitle').textContent='Zeitleiste von '+p.name;
+  $('tlTitle').textContent=G.shared?'Gemeinsame Zeitleiste':'Zeitleiste von '+p.name;
   renderTL(p,G.phase==='listen');
 }
 function renderTL(p,slots){
-  let h=''; const c=p.cards;
+  let h=''; const c=tlOf(p);
   for(let i=0;i<=c.length;i++){
     if(slots) h+=`<button class="slot" onclick="place(${i})">${i===0?'↑ früher als '+c[0].year:i===c.length?'↓ später als '+c[i-1].year:'zwischen '+c[i-1].year+' und '+c[i].year}</button>`;
-    if(i<c.length){const t=c[i];h+=`<div class="tcard ${G.last&&G.last.idx===i&&G.phase==='reveal'?'new':''}"><div class="y">${t.year}</div><div class="n">${esc(t.title)}<br><small>${esc(t.artist)}</small></div></div>`}
+    if(i<c.length){const t=c[i];h+=`<div class="tcard ${G.last&&G.last.idx===i&&G.phase==='reveal'?'new':''}"><div class="y">${t.year}</div><div class="n">${esc(t.title)}<br><small>${esc(t.artist)}</small>${G.shared&&t.by>=0&&G.players[t.by]?`<br><small style="color:var(--acc2)">✓ ${esc(G.players[t.by].name)}</small>`:''}</div></div>`}
   }
   $('tl').innerHTML=h;
 }
@@ -388,6 +393,7 @@ $('btnLogin').onclick=login;
 $('btnAdd').onclick=addPlayer; $('pName').onkeydown=e=>{if(e.key==='Enter')addPlayer()};
 $('btnDev').onclick=loadDevices; $('device').onchange=()=>LS.set('device',$('device').value);
 $('btnStart').onclick=startGame;
+$('tlMode').value=LS.get('tlMode','shared');
 $('btnPrint').onclick=printCards;
 $('startPos').value=LS.get('startPos','30000'); $('startPos').onchange=()=>LS.set('startPos',$('startPos').value);
 $('btnLogout').onclick=()=>{LS.del('tok');LS.del('game');show('sLogin')};
